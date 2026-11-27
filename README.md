@@ -132,7 +132,7 @@ each with implementation, verification and boundary notes.
 | 16 | Cache | `app/dash/cache.py` (in-process TTL and bounded LRU capacity, `APP_DASH_CACHE_TTL_SECONDS`, `APP_DASH_CACHE_MAX_ENTRIES`, `?refresh=1` bypass) | `test_cache_hit_and_refresh`, `test_cache_key_includes_breakdown`, `test_ttl_cache_enforces_capacity_and_evicts_least_recently_used` |
 | 17 | Aggregation API code | whole `app/` package | this repository |
 | 18 | Caliber-library calculator registry | `app/dash/registry.py` (startup check: every caliber code has a calculator) | import-time validation; `tests/test_permission_envelope_cache.py::test_metric_calibers_table_matches_registry` |
-| 19 | Fictional dataset and tests | `tests/conftest.py` (16 opportunities + matches + connections), `scripts/seed_demo.py` | 40 tests, all passed |
+| 19 | Fictional dataset and tests | `tests/conftest.py` (16 opportunities + matches + connections), `scripts/seed_demo.py` | 46 tests passed in the latest full-suite run |
 | 20 | OpenAPI documentation snippet | `scripts/dump_openapi.py` → `docs/openapi-opportunity-funnel.json` | file present (5,288 bytes, paths `/healthz`, `/api/dash/opportunity-funnel`) |
 
 ---
@@ -193,7 +193,7 @@ $ python -m pytest -q tests/test_acceptance1_funnel.py tests/test_acceptance2_mo
 22 passed, 1 warning in 1.32s
 ```
 
-The latest full-suite rerun for this delivery used:
+Before the cache capacity change, a full-suite run used:
 
 ```
 $ python -m pytest -q
