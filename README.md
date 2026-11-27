@@ -193,11 +193,17 @@ $ python -m pytest -q tests/test_acceptance1_funnel.py tests/test_acceptance2_mo
 22 passed, 1 warning in 1.32s
 ```
 
-The rework warning is Starlette's deprecation warning about using `httpx` with
-`starlette.testclient`. This rework run covered the two relevant test files,
-not the complete suite. The test files are `test_acceptance1_funnel.py` (14),
-`test_acceptance2_mock.py` (8), `test_acceptance3_breakdown.py` (9 items), and
-`test_permission_envelope_cache.py` (10).
+The latest full-suite rerun for this delivery used:
+
+```
+$ python -m pytest -q
+41 passed, 1 warning in 1.74s
+```
+
+The warning is Starlette's deprecation warning about using `httpx` with
+`starlette.testclient`. The test files are `test_acceptance1_funnel.py`,
+`test_acceptance2_mock.py`, `test_acceptance3_breakdown.py`, and
+`test_permission_envelope_cache.py`.
 
 Alembic was exercised against a dedicated empty PostgreSQL database with this
 sequence: `upgrade head` → `downgrade base` → `upgrade head`. All three
