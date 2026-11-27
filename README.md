@@ -197,7 +197,7 @@ The latest full-suite rerun for this delivery used:
 
 ```
 $ python -m pytest -q
-41 passed, 1 warning in 1.74s
+42 passed, 1 warning in 1.79s
 ```
 
 The warning is Starlette's deprecation warning about using `httpx` with

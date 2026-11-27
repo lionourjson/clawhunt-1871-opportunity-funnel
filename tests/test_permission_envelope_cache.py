@@ -72,6 +72,23 @@ def test_missing_headers_get_422_envelope(client, seed_demo_site):
     assert body["data"] is None
 
 
+def test_site_id_length_limit_accepts_64_and_rejects_65(client, seed_demo_site):
+    boundary = client.get(
+        URL,
+        headers=_headers(),
+        params={"site_id": "s" * 64, "period": PERIOD},
+    )
+    too_long = client.get(
+        URL,
+        headers=_headers(),
+        params={"site_id": "s" * 65, "period": PERIOD},
+    )
+    # 64 chars passes request validation (then fails site authorization); 65 is rejected.
+    assert boundary.status_code == 403
+    assert too_long.status_code == 422
+    assert too_long.json()["code"] == 422
+
+
 def test_cache_hit_and_refresh(client, seed_demo_site):
     """第二次请求 cached=true；?refresh=1 绕过缓存 cached=false。"""
     r1 = client.get(URL, headers=_headers(), params={"site_id": "site-east", "period": PERIOD})
