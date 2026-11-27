@@ -1,6 +1,6 @@
 """指标计算实现：口径库 app/dash/calibers.py 里每个编码的计算函数。
 
-全部函数签名统一为 fn(db, org_id, site_id, period_start, period_end, **kwargs)，
+全部函数签名统一为 fn(db, org_id, site_id, period_start, period_end_exclusive, **kwargs)，
 在 app/dash/registry.py 注册。所有查询都带 org/site 过滤 + 软删除过滤。
 """
 import statistics
@@ -23,9 +23,9 @@ def _opp_filters(org_id: str, site_id: str):
     )
 
 
-def _stage_snapshot_counts(db: Session, org_id: str, site_id: str, period_start: datetime, period_end: datetime) -> dict[str, int]:
-    """期末时点快照：每个商机在 period_end 所处的阶段（事件 entered_at <= pe 且
-    (left_at 为空或 left_at > pe)），按阶段计数。五阶段全部返回（无数据计 0）。
+def _stage_snapshot_counts(db: Session, org_id: str, site_id: str, period_start: datetime, period_end_exclusive: datetime) -> dict[str, int]:
+    """月末快照：每个商机在 period_end_exclusive 前所处的阶段（事件 entered_at < bound 且
+    (left_at 为空或 left_at >= bound)），按阶段计数。五阶段全部返回（无数据计 0）。
     """
     rows = db.execute(
         select(OpportunityStageEvent.stage, func.count())
@@ -35,9 +35,9 @@ def _stage_snapshot_counts(db: Session, org_id: str, site_id: str, period_start:
             OpportunityStageEvent.org_id == org_id,
             OpportunityStageEvent.site_id == site_id,
             soft_delete_filter(OpportunityStageEvent),
-            OpportunityStageEvent.entered_at <= period_end,
-            (OpportunityStageEvent.left_at.is_(None)) | (OpportunityStageEvent.left_at > period_end),
-            Opportunity.posted_at <= period_end,
+            OpportunityStageEvent.entered_at < period_end_exclusive,
+            (OpportunityStageEvent.left_at.is_(None)) | (OpportunityStageEvent.left_at >= period_end_exclusive),
+            Opportunity.posted_at < period_end_exclusive,
         )
         .group_by(OpportunityStageEvent.stage)
     ).all()
@@ -48,8 +48,8 @@ def _stage_snapshot_counts(db: Session, org_id: str, site_id: str, period_start:
     return counts
 
 
-def funnel_stages(db, org_id, site_id, period_start, period_end) -> dict:
-    counts = _stage_snapshot_counts(db, org_id, site_id, period_start, period_end)
+def funnel_stages(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
+    counts = _stage_snapshot_counts(db, org_id, site_id, period_start, period_end_exclusive)
     return {
         "stages": [
             {"stage": code, "name": STAGE_NAMES[code], "count": counts[code]}
@@ -58,7 +58,7 @@ def funnel_stages(db, org_id, site_id, period_start, period_end) -> dict:
     }
 
 
-def _entered_counts(db, org_id, site_id, period_start, period_end) -> dict[str, int]:
+def _entered_counts(db, org_id, site_id, period_start, period_end_exclusive) -> dict[str, int]:
     """期内进入各阶段的事件数（含 closed_lost）。排除软删除商机的事件。"""
     rows = db.execute(
         select(OpportunityStageEvent.stage, func.count())
@@ -69,15 +69,15 @@ def _entered_counts(db, org_id, site_id, period_start, period_end) -> dict[str, 
             OpportunityStageEvent.site_id == site_id,
             soft_delete_filter(OpportunityStageEvent),
             OpportunityStageEvent.entered_at >= period_start,
-            OpportunityStageEvent.entered_at <= period_end,
+            OpportunityStageEvent.entered_at < period_end_exclusive,
         )
         .group_by(OpportunityStageEvent.stage)
     ).all()
     return {stage: n for stage, n in rows}
 
 
-def funnel_conversion(db, org_id, site_id, period_start, period_end) -> dict:
-    entered = _entered_counts(db, org_id, site_id, period_start, period_end)
+def funnel_conversion(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
+    entered = _entered_counts(db, org_id, site_id, period_start, period_end_exclusive)
     rates = []
     for i in range(len(STAGE_CODES) - 1):
         frm, to = STAGE_CODES[i], STAGE_CODES[i + 1]
@@ -92,7 +92,7 @@ def funnel_conversion(db, org_id, site_id, period_start, period_end) -> dict:
     return {"conversion_rates": rates}
 
 
-def stage_avg_stay(db, org_id, site_id, period_start, period_end) -> dict:
+def stage_avg_stay(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
     """各阶段平均停留时长：期内离开的停留事件（left_at 在期内）的平均时长，秒取整。"""
     expr = func.avg(
         func.extract("epoch", OpportunityStageEvent.left_at - OpportunityStageEvent.entered_at)
@@ -108,7 +108,7 @@ def stage_avg_stay(db, org_id, site_id, period_start, period_end) -> dict:
             soft_delete_filter(OpportunityStageEvent),
             OpportunityStageEvent.left_at.isnot(None),
             OpportunityStageEvent.left_at >= period_start,
-            OpportunityStageEvent.left_at <= period_end,
+            OpportunityStageEvent.left_at < period_end_exclusive,
         )
         .group_by(OpportunityStageEvent.stage)
     ).all()
@@ -126,11 +126,11 @@ def stage_avg_stay(db, org_id, site_id, period_start, period_end) -> dict:
     return {"stages": stages}
 
 
-def trend_posted_12w(db, org_id, site_id, period_start, period_end) -> dict:
-    """近 12 周新发布商机数趋势：周一为一周起点；最后一周只统计到 period_end。"""
-    weeks = week_buckets(period_end, WEEKS_IN_TREND)
+def trend_posted_12w(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
+    """近 12 周新发布商机数趋势：周一为一周起点；最后一周只统计到 period_end_exclusive。"""
+    weeks = week_buckets(period_end_exclusive, WEEKS_IN_TREND)
     posted = db.scalars(
-        select(Opportunity.posted_at).where(*_opp_filters(org_id, site_id), Opportunity.posted_at <= period_end)
+        select(Opportunity.posted_at).where(*_opp_filters(org_id, site_id), Opportunity.posted_at < period_end_exclusive)
     ).all()
     buckets = [0] * len(weeks)
     for ts in posted:
@@ -141,8 +141,8 @@ def trend_posted_12w(db, org_id, site_id, period_start, period_end) -> dict:
     return {"weeks": [{"week_start": ws.date().isoformat(), "posted": n} for (ws, _we), n in zip(weeks, buckets)]}
 
 
-def trend_closed_won_12w(db, org_id, site_id, period_start, period_end) -> dict:
-    weeks = week_buckets(period_end, WEEKS_IN_TREND)
+def trend_closed_won_12w(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
+    weeks = week_buckets(period_end_exclusive, WEEKS_IN_TREND)
     entered = db.scalars(
         select(OpportunityStageEvent.entered_at)
         .join(Opportunity, Opportunity.id == OpportunityStageEvent.opportunity_id)
@@ -152,7 +152,7 @@ def trend_closed_won_12w(db, org_id, site_id, period_start, period_end) -> dict:
             OpportunityStageEvent.site_id == site_id,
             soft_delete_filter(OpportunityStageEvent),
             OpportunityStageEvent.stage == "closed_won",
-            OpportunityStageEvent.entered_at <= period_end,
+            OpportunityStageEvent.entered_at < period_end_exclusive,
         )
     ).all()
     buckets = [0] * len(weeks)
@@ -164,11 +164,12 @@ def trend_closed_won_12w(db, org_id, site_id, period_start, period_end) -> dict:
     return {"weeks": [{"week_start": ws.date().isoformat(), "closed_won": n} for (ws, _we), n in zip(weeks, buckets)]}
 
 
-def week_buckets(period_end: datetime, n_weeks: int) -> list[tuple[datetime, datetime]]:
-    """以 period_end 所在周（周一 00:00 UTC 起点）为最后一周，往前共 n_weeks 个
+def week_buckets(period_end_exclusive: datetime, n_weeks: int) -> list[tuple[datetime, datetime]]:
+    """以 period_end_exclusive 所在周（周一 00:00 UTC 起点）为最后一周，往前共 n_weeks 个
     [week_start, week_start+7d) 区间；返回按时间升序的区间列表。
     """
-    monday = (period_end - timedelta(days=period_end.weekday())).replace(
+    last_included = period_end_exclusive - timedelta(microseconds=1)
+    monday = (last_included - timedelta(days=last_included.weekday())).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
     weeks = []
@@ -178,7 +179,7 @@ def week_buckets(period_end: datetime, n_weeks: int) -> list[tuple[datetime, dat
     return weeks
 
 
-def acceptance_rate(db, org_id, site_id, period_start, period_end) -> dict:
+def acceptance_rate(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
     """匹配接受率：期内响应的匹配记录 accepted/(accepted+rejected)。"""
     rows = db.execute(
         select(MatchRecord.status, func.count())
@@ -190,7 +191,7 @@ def acceptance_rate(db, org_id, site_id, period_start, period_end) -> dict:
             soft_delete_filter(MatchRecord),
             MatchRecord.responded_at.isnot(None),
             MatchRecord.responded_at >= period_start,
-            MatchRecord.responded_at <= period_end,
+            MatchRecord.responded_at < period_end_exclusive,
         )
         .group_by(MatchRecord.status)
     ).all()
@@ -202,14 +203,14 @@ def acceptance_rate(db, org_id, site_id, period_start, period_end) -> dict:
     return {"accepted": accepted, "rejected": rejected, "responded": responded, "rate": rate}
 
 
-def response_time_median(db, org_id, site_id, period_start, period_end) -> dict:
+def response_time_median(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
     """需求响应时长中位数（秒）：期内首次响应的商机。"""
     rows = db.execute(
         select(Opportunity.posted_at, Opportunity.first_response_at).where(
             *_opp_filters(org_id, site_id),
             Opportunity.first_response_at.isnot(None),
             Opportunity.first_response_at >= period_start,
-            Opportunity.first_response_at <= period_end,
+            Opportunity.first_response_at < period_end_exclusive,
         )
     ).all()
     samples = sorted(
@@ -226,7 +227,7 @@ def response_time_median(db, org_id, site_id, period_start, period_end) -> dict:
     return {"median_response_seconds": median, "sample_size": len(samples)}
 
 
-def lost_reasons(db, org_id, site_id, period_start, period_end) -> dict:
+def lost_reasons(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
     """丢单原因分布：期内进入 closed_lost 的商机按 lost_reason 分组。"""
     rows = db.execute(
         select(Opportunity.lost_reason, func.count())
@@ -238,7 +239,7 @@ def lost_reasons(db, org_id, site_id, period_start, period_end) -> dict:
             soft_delete_filter(OpportunityStageEvent),
             OpportunityStageEvent.stage == "closed_lost",
             OpportunityStageEvent.entered_at >= period_start,
-            OpportunityStageEvent.entered_at <= period_end,
+            OpportunityStageEvent.entered_at < period_end_exclusive,
         )
         .group_by(Opportunity.lost_reason)
     ).all()
@@ -253,7 +254,7 @@ def lost_reasons(db, org_id, site_id, period_start, period_end) -> dict:
     return {"reasons": reasons, "lost_total": sum(counts.values())}
 
 
-def closed_won_count(db, org_id, site_id, period_start, period_end) -> dict:
+def closed_won_count(db, org_id, site_id, period_start, period_end_exclusive) -> dict:
     """成交数：期末时点处于 closed_won 的商机数（快照，与漏斗第五阶段同口径）。"""
     n = db.scalar(
         select(func.count())
@@ -265,9 +266,9 @@ def closed_won_count(db, org_id, site_id, period_start, period_end) -> dict:
             OpportunityStageEvent.site_id == site_id,
             soft_delete_filter(OpportunityStageEvent),
             OpportunityStageEvent.stage == "closed_won",
-            OpportunityStageEvent.entered_at <= period_end,
-            (OpportunityStageEvent.left_at.is_(None)) | (OpportunityStageEvent.left_at > period_end),
-            Opportunity.posted_at <= period_end,
+            OpportunityStageEvent.entered_at < period_end_exclusive,
+            (OpportunityStageEvent.left_at.is_(None)) | (OpportunityStageEvent.left_at >= period_end_exclusive),
+            Opportunity.posted_at < period_end_exclusive,
         )
     )
     return {"closed_won": int(n or 0)}
@@ -276,7 +277,7 @@ def closed_won_count(db, org_id, site_id, period_start, period_end) -> dict:
 _DIM_COLUMN = {"staff": Opportunity.staff_id, "demand_type": Opportunity.demand_type, "origin": Opportunity.origin}
 
 
-def breakdown(db, org_id, site_id, period_start, period_end, *, dimension: str) -> dict:
+def breakdown(db, org_id, site_id, period_start, period_end_exclusive, *, dimension: str) -> dict:
     """拆分维度分组：期末时点快照按维度分组（staff 空值计 unassigned）。
 
     每组返回五阶段 + closed_lost 计数；各组之和等于未分组总数。
@@ -291,9 +292,9 @@ def breakdown(db, org_id, site_id, period_start, period_end, *, dimension: str) 
             OpportunityStageEvent.org_id == org_id,
             OpportunityStageEvent.site_id == site_id,
             soft_delete_filter(OpportunityStageEvent),
-            OpportunityStageEvent.entered_at <= period_end,
-            (OpportunityStageEvent.left_at.is_(None)) | (OpportunityStageEvent.left_at > period_end),
-            Opportunity.posted_at <= period_end,
+            OpportunityStageEvent.entered_at < period_end_exclusive,
+            (OpportunityStageEvent.left_at.is_(None)) | (OpportunityStageEvent.left_at >= period_end_exclusive),
+            Opportunity.posted_at < period_end_exclusive,
         )
         .group_by(stage_expr, OpportunityStageEvent.stage)
     ).all()

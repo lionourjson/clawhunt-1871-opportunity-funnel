@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.models.opportunity import OpportunityStageEvent
-from tests.conftest import PERIOD
+from tests.conftest import PERIOD, _mk_opportunity
 
 FUNNEL = "DASH_OPP_FUNNEL_STAGES"
 CONV = "DASH_OPP_FUNNEL_CONVERSION"
@@ -152,6 +152,42 @@ def test_default_period_uses_latest_posted_month(client, seed_demo_site):
         "offline_docking": 2,
         "closed_won": 4,
     }
+
+
+def test_month_end_fractional_second_is_included_and_next_month_start_excluded(client, test_tx, seed_demo_site):
+    """The exclusive next-month bound includes the month's final fractional second only."""
+    from app.models.opportunity import OpportunityStageEvent
+    from app.dash.service import period_bounds
+
+    start, end_exclusive = period_bounds(PERIOD)
+    assert start == datetime(2026, 10, 1, tzinfo=timezone.utc)
+    assert end_exclusive == datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+    last_instant = datetime(2026, 10, 31, 23, 59, 59, 500000, tzinfo=timezone.utc)
+    boundary = datetime(2026, 11, 1, 0, 0, 0, tzinfo=timezone.utc)
+    in_month = _mk_opportunity(
+        test_tx, "虚构边界企业甲", "DMD-2026-9001", "venue", "workbench", "staff-1",
+        chain=[("posted", "2026-10-31T23:59:59", None)], first_response=None,
+    )
+    next_month = _mk_opportunity(
+        test_tx, "虚构边界企业乙", "DMD-2026-9002", "venue", "workbench", "staff-1",
+        chain=[("posted", "2026-11-01T00:00:00", None)], first_response=None,
+    )
+    in_month.posted_at = last_instant
+    in_month.first_response_at = last_instant
+    next_month.posted_at = boundary
+    next_month.first_response_at = boundary
+    test_tx.flush()
+    for opportunity, timestamp in ((in_month, last_instant), (next_month, boundary)):
+        event = test_tx.query(OpportunityStageEvent).filter_by(opportunity_id=opportunity.id).one()
+        event.entered_at = timestamp
+    test_tx.flush()
+
+    metrics = _get_metrics(client, seed_demo_site)
+    stages = {s["stage"]: s["count"] for s in metrics[FUNNEL]["value"]["stages"]}
+    assert stages["posted"] == 3  # 两条种子记录 + 月末小数秒记录；次月边界记录不计
+    assert metrics[CONV]["value"]["conversion_rates"][0]["rate"] == 0.75  # 9 / (11 + 月末事件)
+    assert metrics[MEDIAN]["value"]["sample_size"] == 10  # 月末响应计入，次月边界响应排除
 
 
 def test_empty_period_returns_zero_stage_counts(client, seed_demo_site):

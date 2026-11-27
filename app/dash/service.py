@@ -1,9 +1,8 @@
 """聚合服务：组装 opportunity-funnel 响应（口径版本来自 metric_calibers 表）+ TTL 缓存。
 
-period 语义：YYYY-MM；period_start=当月 1 日 00:00 UTC，period_end=当月最后一天 23:59:59 UTC。
+period 语义：YYYY-MM；period_start=当月 1 日 00:00 UTC，period_end_exclusive=次月 1 日 00:00 UTC。
 period 缺省时取数据集里最近的业务月份（商机 posted_at 的最大月份）。
 """
-import calendar
 import re
 from datetime import datetime, timezone
 
@@ -30,10 +29,12 @@ class InvalidBreakdown(ValueError):
 
 def period_bounds(period: str) -> tuple[datetime, datetime]:
     year, month = int(period[:4]), int(period[5:7])
-    last_day = calendar.monthrange(year, month)[1]
     start = datetime(year, month, 1, 0, 0, 0, tzinfo=timezone.utc)
-    end = datetime(year, month, last_day, 23, 59, 59, tzinfo=timezone.utc)
-    return start, end
+    if month == 12:
+        end_exclusive = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        end_exclusive = datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    return start, end_exclusive
 
 
 def parse_period(period: str | None, db: Session, org_id: str, site_id: str) -> str:
@@ -81,23 +82,23 @@ def build_funnel_data(
     match_client: MatchStatsClient,
 ) -> dict:
     """计算全部指标并组装 data 段（不读缓存，纯计算）。"""
-    period_start, period_end = period_bounds(period)
+    period_start, period_end_exclusive = period_bounds(period)
     versions = load_caliber_versions(db)
 
     metrics_payload: dict[str, dict] = {}
     for code in CALIBER_CODES:
         if code == "DASH_MATCH_ACTIVE_CONNECTIONS":
             # 工单：有效连接数只读 S3-MATCH 统计接口，原样透传
-            raw = match_client.count_active_connections(db, org_id, site_id, period_end)
-            value = {"effective_connections": int(raw), "source": "S3-MATCH", "as_of": period_end.isoformat()}
+            raw = match_client.count_active_connections(db, org_id, site_id, period_end_exclusive)
+            value = {"effective_connections": int(raw), "source": "S3-MATCH", "as_of": period_end_exclusive.isoformat()}
         elif code == "DASH_OPP_BREAKDOWN":
             if breakdown_dim is None:
                 continue  # 未指定 breakdown 参数时不返回该指标
             fn = get_calculator(code)
-            value = fn(db, org_id, site_id, period_start, period_end, dimension=breakdown_dim)
+            value = fn(db, org_id, site_id, period_start, period_end_exclusive, dimension=breakdown_dim)
         else:
             fn = get_calculator(code)
-            value = fn(db, org_id, site_id, period_start, period_end)
+            value = fn(db, org_id, site_id, period_start, period_end_exclusive)
         metrics_payload[code] = {
             "value": value,
             "caliber_code": code,
@@ -110,7 +111,7 @@ def build_funnel_data(
         "site_id": site_id,
         "period": period,
         "period_start": period_start.isoformat(),
-        "period_end": period_end.isoformat(),
+        "period_end_exclusive": period_end_exclusive.isoformat(),
         "breakdown": breakdown_dim,
         "caliber_library_version": CALIBER_LIBRARY_VERSION,
         "metrics": metrics_payload,

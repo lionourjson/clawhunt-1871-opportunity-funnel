@@ -33,7 +33,7 @@ HEADERS_ORG_DEMO = {"X-Org-Id": "org-demo", "X-User-Id": "user-head-east"}
 
 PERIOD = "2026-10"
 PERIOD_START = datetime(2026, 10, 1, tzinfo=timezone.utc)
-PERIOD_END = datetime(2026, 10, 31, 23, 59, 59, tzinfo=timezone.utc)
+PERIOD_END = datetime(2026, 11, 1, 0, 0, 0, tzinfo=timezone.utc)
 
 
 def _ensure_test_db(admin_url: str, test_url: str) -> tuple[str, bool]:

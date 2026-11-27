@@ -1,7 +1,7 @@
 # #1871 手工计算表（虚构数据集 org-demo / site-east，period=2026-10）
 
 数据集定义见 tests/conftest.py `seed_demo_site`（14 条有效商机 + 2 条排除项 + 1 条他站商机）。
-period_start=2026-10-01T00:00:00Z，period_end=2026-10-31T23:59:59Z。
+period_start=2026-10-01T00:00:00Z，period_end_exclusive=2026-11-01T00:00:00Z。
 
 ## 期末时点快照（DASH_OPP_FUNNEL_STAGES，验收 1 前半）
 

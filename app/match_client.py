@@ -7,7 +7,8 @@
     {APP_MATCH_API_BASE_URL}/internal/stats/active-connections?org_id=&site_id=&as_of=
   响应 JSON：{"active_connections": <int>}。需要 APP_MATCH_API_BASE_URL 环境变量。
 - StubMatchStatsClient：接口桩。读本仓库的 polaris_connections 桩表（模拟 S3-MATCH
-  自己的库），统计 as_of 时点仍连接（connected_at <= as_of 且未断开）的记录数。
+  自己的库），按排他 as_of 上界统计（connected_at < as_of 且
+  disconnected_at 为空或 >= as_of）的记录数。
 
 选择：环境变量 APP_MATCH_CLIENT = stub（默认）| http。测试注入假客户端用
 app.main.get_match_client 的 dependency override（tests/test_acceptance2_mock.py）。
@@ -40,9 +41,9 @@ class StubMatchStatsClient:
                 PolarisConnection.org_id == org_id,
                 PolarisConnection.site_id == site_id,
                 soft_delete_filter(PolarisConnection),
-                PolarisConnection.connected_at <= as_of,
+                PolarisConnection.connected_at < as_of,
                 (PolarisConnection.disconnected_at.is_(None))
-                | (PolarisConnection.disconnected_at > as_of),
+                | (PolarisConnection.disconnected_at >= as_of),
             )
         )
         return int(n or 0)

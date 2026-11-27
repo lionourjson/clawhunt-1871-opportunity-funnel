@@ -102,7 +102,7 @@ def test_http_match_stats_client_passes_query_and_returns_count(monkeypatch):
         )
 
     monkeypatch.setattr(httpx, "get", fake_get)
-    as_of = datetime(2026, 10, 31, 23, 59, 59, tzinfo=timezone.utc)
+    as_of = datetime(2026, 11, 1, 0, 0, 0, tzinfo=timezone.utc)
     client = HttpMatchStatsClient("http://match-stub", timeout_seconds=2.5)
 
     assert client.count_active_connections(None, "org-demo", "site-east", as_of) == 42

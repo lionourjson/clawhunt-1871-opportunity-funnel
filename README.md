@@ -24,12 +24,12 @@ each with implementation, verification and boundary notes.
 
 - **Implementation**
   - Stage snapshot: `app/dash/metrics.py` — `_stage_snapshot_counts()` /
-    `funnel_stages()` (snapshot at `period_end`: event with `entered_at <=
-    period_end` and `left_at IS NULL OR left_at > period_end`; opportunity
-    `posted_at <= period_end`, not soft-deleted).
+    `funnel_stages()` (snapshot before `period_end_exclusive`: event with
+    `entered_at < period_end_exclusive` and `left_at IS NULL OR left_at >=
+    period_end_exclusive`; opportunity `posted_at < period_end_exclusive`, not soft-deleted).
   - Conversion rates: `funnel_conversion()` (period-entry based: entered
     next-stage events / entered previous-stage events within
-    `[period_start, period_end]`, 4-decimal rounding, `null` when denominator
+    `[period_start, period_end_exclusive)`, 4-decimal rounding, `null` when denominator
     is 0).
   - Five-stage codes and names: `app/dash/calibers.py` — `FUNNEL_STAGES`
     (`posted` 发布的需求 → `reviewing` 待审核或审核中 → `staff_followup`
@@ -53,9 +53,13 @@ each with implementation, verification and boundary notes.
   - `test_stage_avg_stay_match_manual`: posted 96,000 s (9 events),
     reviewing 259,200 s (7), staff_followup 752,914 s (7), offline_docking
     547,200 s (6), closed_won `null` (0 completed — terminal stage)
-- **Boundary** — soft-deleted opportunity (`o15`, deleted mid-period) and a
-  period-after opportunity (`o16`, posted 2026-11-03) are excluded from every
-  caliber (`test_soft_deleted_and_future_opportunities_excluded`); an empty
+- **Boundary** — `period_end_exclusive` is the first instant of the following
+  month; timestamp filters use `< period_end_exclusive`. The boundary test
+  includes a record at `23:59:59.500000` and excludes one exactly at next
+  month `00:00:00` (`test_month_end_fractional_second_is_included_and_next_month_start_excluded`).
+  Soft-deleted opportunity (`o15`, deleted mid-period) and a period-after
+  opportunity (`o16`, posted 2026-11-03) are excluded from every caliber
+  (`test_soft_deleted_and_future_opportunities_excluded`); an empty
   month returns all-zero stages with `null` rates/median
   (`test_empty_period_returns_zero_stage_counts`); terminal-stage
   opportunities remain in their terminal stage at later snapshots
@@ -67,7 +71,8 @@ each with implementation, verification and boundary notes.
   two implementations:
   - `StubMatchStatsClient` (default, `APP_MATCH_CLIENT=stub`): reads the
     `polaris_connections` stub table that *simulates S3-MATCH's own database*
-    (count of connections with `connected_at <= as_of` and not disconnected).
+    (exclusive month boundary: `connected_at < as_of` and
+    `disconnected_at IS NULL OR disconnected_at >= as_of`).
   - `HttpMatchStatsClient` (`APP_MATCH_CLIENT=http`): real integration point —
     `GET {APP_MATCH_API_BASE_URL}/internal/stats/active-connections?org_id=&site_id=&as_of=`,
     response `{"active_connections": <int>}`.
@@ -170,19 +175,29 @@ Seeded identities: `user-head-east` → org-demo/site-east (club_head),
 
 ## 4. Verification records
 
-This delivery was verified in the current environment with Python 3.14.3 and
-PostgreSQL 16.10. The full PostgreSQL-backed suite passed after adding explicit
-HTTP MatchStatsClient request, failure, timeout, and concurrent cache coverage:
+Initial delivery verification used Python 3.14.3 and PostgreSQL 16.10. The
+full PostgreSQL-backed suite at that commit passed after adding explicit HTTP
+MatchStatsClient request, failure, timeout, and concurrent cache coverage:
 
 ```
 $ .venv/Scripts/pytest.exe -q --tb=short -ra --strict-markers
 40 passed, 1 warning in 1.31s
 ```
 
-The warning is Starlette's deprecation warning for `anyio.abc.BlockingPortal`.
-Test files: `test_acceptance1_funnel.py` (13), `test_acceptance2_mock.py` (8),
-`test_acceptance3_breakdown.py` (9 items), and
-`test_permission_envelope_cache.py` (10) — total 40.
+The warning was Starlette's deprecation warning for
+`anyio.abc.BlockingPortal`. For the month-end boundary rework, the relevant
+funnel and MatchStatsClient tests were rerun with:
+
+```
+$ python -m pytest -q tests/test_acceptance1_funnel.py tests/test_acceptance2_mock.py --tb=short -ra
+22 passed, 1 warning in 1.32s
+```
+
+The rework warning is Starlette's deprecation warning about using `httpx` with
+`starlette.testclient`. This rework run covered the two relevant test files,
+not the complete suite. The test files are `test_acceptance1_funnel.py` (14),
+`test_acceptance2_mock.py` (8), `test_acceptance3_breakdown.py` (9 items), and
+`test_permission_envelope_cache.py` (10).
 
 Alembic was exercised against a dedicated empty PostgreSQL database with this
 sequence: `upgrade head` → `downgrade base` → `upgrade head`. All three

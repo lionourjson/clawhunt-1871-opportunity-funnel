@@ -4,7 +4,7 @@
 响应里每个指标带 caliber_code + caliber_version。
 
 时间口径约定：period=YYYY-MM；period_start=当月 1 日 00:00:00 UTC，
-period_end=当月最后一天 23:59:59 UTC。
+period_end_exclusive=次月 1 日 00:00:00 UTC。
 """
 from dataclasses import dataclass
 
@@ -41,15 +41,15 @@ CALIBERS: tuple[Caliber, ...] = (
         code="DASH_OPP_FUNNEL_STAGES",
         version="v1.0.0",
         name="商机漏斗五阶段数量（期末时点快照）",
-        definition="期末时点（period_end）每个商机所处的阶段数量：按阶段事件表取"
-        " entered_at <= period_end 且 (left_at 为空或 left_at > period_end) 的事件；"
-        "商机需 posted_at <= period_end 且未软删除。五阶段全部返回，无数据计 0。",
+        definition="月末快照（period_start 至 period_end_exclusive）：按阶段事件表取"
+        " entered_at < period_end_exclusive 且 (left_at 为空或 left_at >= period_end_exclusive) 的事件；"
+        "商机需 posted_at < period_end_exclusive 且未软删除。五阶段全部返回，无数据计 0。",
     ),
     Caliber(
         code="DASH_OPP_FUNNEL_CONVERSION",
         version="v1.0.0",
         name="相邻阶段转化率（期内进入口径）",
-        definition="期内（[period_start, period_end]）进入下一阶段的事件数 / 进入上一阶段的"
+        definition="期内（[period_start, period_end_exclusive)）进入下一阶段的事件数 / 进入上一阶段的"
         "事件数：posted→reviewing、reviewing→staff_followup、staff_followup→offline_docking、"
         "offline_docking→closed_won 四组；分母为 0 时为 null。rate 保留 4 位小数。",
     ),
@@ -57,7 +57,7 @@ CALIBERS: tuple[Caliber, ...] = (
         code="DASH_OPP_STAGE_AVG_STAY",
         version="v1.0.0",
         name="各阶段平均停留时长（秒）",
-        definition="期内离开该阶段的停留事件（left_at 落在 [period_start, period_end]）的"
+        definition="期内离开该阶段的停留事件（left_at 落在 [period_start, period_end_exclusive)）的"
         "平均停留时长 = avg(left_at - entered_at)，秒取整；排除软删除商机与软删除事件；"
         "期内无完成的停留事件时为 null，并返回 completed_events 计数。"
         "成交/丢单为终止阶段，不参与停留计算。",
@@ -74,22 +74,22 @@ CALIBERS: tuple[Caliber, ...] = (
         code="DASH_OPP_TREND_POSTED_12W",
         version="v1.0.0",
         name="近 12 周新发布商机数趋势",
-        definition="以 period_end 所在周（周一为一周起点，UTC）为最后一周，往前共 12 周，"
+        definition="以 period_end_exclusive 前一刻所在周（周一为一周起点，UTC）为最后一周，往前共 12 周，"
         "每周 posted_at 落在 [周一起点, 周一起点+7天) 的新发布商机数；最后一周只统计到"
-        " period_end 为止（周内其余部分不计）。",
+        " period_end_exclusive（排他）为止。",
     ),
     Caliber(
         code="DASH_OPP_TREND_CLOSED_WON_12W",
         version="v1.0.0",
         name="近 12 周成交数趋势",
-        definition="以 period_end 所在周为最后一周，往前共 12 周，每周进入 closed_won 阶段"
-        "（entered_at 落在 [周一起点, min(周一起点+7天, period_end)]）的商机数。",
+        definition="以 period_end_exclusive 前一刻所在周为最后一周，往前共 12 周，每周进入 closed_won 阶段"
+        "（entered_at 落在 [周一起点, min(周一起点+7天, period_end_exclusive)）的商机数。",
     ),
     Caliber(
         code="DASH_MATCH_ACCEPTANCE_RATE",
         version="v1.0.0",
         name="匹配接受率",
-        definition="期内 responded_at 落在 [period_start, period_end] 的匹配记录："
+        definition="期内 responded_at 落在 [period_start, period_end_exclusive) 的匹配记录："
         "rate = accepted / (accepted + rejected)，保留 4 位小数；pending 不参与；"
         "无已响应记录时 rate 为 null。返回 accepted/rejected/responded 计数与 rate。",
     ),
@@ -97,7 +97,7 @@ CALIBERS: tuple[Caliber, ...] = (
         code="DASH_OPP_RESPONSE_TIME_MEDIAN",
         version="v1.0.0",
         name="需求响应时长中位数（秒）",
-        definition="期内 first_response_at 落在 [period_start, period_end] 的商机，"
+        definition="期内 first_response_at 落在 [period_start, period_end_exclusive) 的商机，"
         "响应时长 = first_response_at - posted_at（秒）；中位数：样本数为奇数取中间值，"
         "偶数取中间两个值的平均并四舍五入取整；无样本时为 null。返回 sample_size。",
     ),
@@ -106,7 +106,7 @@ CALIBERS: tuple[Caliber, ...] = (
         version="v1.0.0",
         name="丢单原因分布",
         definition="期内进入 closed_lost 阶段（事件 entered_at 落在 [period_start, "
-        "period_end]）的商机按 lost_reason 分组计数；lost_reason 为空计为 unspecified；"
+        "period_end_exclusive)）的商机按 lost_reason 分组计数；lost_reason 为空计为 unspecified；"
         "返回 reasons 列表与 lost_total。",
     ),
     Caliber(
