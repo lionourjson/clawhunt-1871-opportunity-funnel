@@ -127,7 +127,7 @@ each with implementation, verification and boundary notes.
 | 11 | Transactions returned separately, not mixed with valid connections | `app/dash/service.py` (`closed_won_count` vs `effective_connections_count`) | `test_closed_won_returned_separately_not_mixed` |
 | 12 | Data read only from S3-MATCH (interface stub first) | `app/match_client.py` | stub + http client tests; integration points below |
 | 13 | Numbers by caliber-library code | `app/dash/calibers.py` + `metric_calibers` table | `test_metric_calibers_table_matches_registry`, every metric carries `caliber_code`/`caliber_version` |
-| 14 | Unified response envelope | `app/main.py::_envelope` + exception handlers | `test_authorized_user_gets_200`, 400/403/422 envelope tests |
+| 14 | Unified response envelope | `app/main.py::_envelope` + exception handlers | `test_authorized_user_gets_200`, 400/403/422 and MatchStats 502/504 envelope tests |
 | 15 | Permission dependency | `app/main.py::require_site_access` + `user_roles` table | `test_user_without_role_on_site_gets_403_envelope`, `test_user_from_other_org_gets_403`, `test_admin_with_multi_site_roles_can_access_both`, `test_missing_headers_get_422_envelope` |
 | 16 | Cache | `app/dash/cache.py` (in-process TTL, `APP_DASH_CACHE_TTL_SECONDS`, `?refresh=1` bypass) | `test_cache_hit_and_refresh`, `test_cache_key_includes_breakdown` |
 | 17 | Aggregation API code | whole `app/` package | this repository |
@@ -197,7 +197,7 @@ The latest full-suite rerun for this delivery used:
 
 ```
 $ python -m pytest -q
-42 passed, 1 warning in 1.79s
+44 passed, 1 warning in 1.75s
 ```
 
 The warning is Starlette's deprecation warning about using `httpx` with
@@ -249,7 +249,8 @@ pydantic 2.12.3, pytest 8.4.2, httpx 0.28.1.
 | `DASH_OPP_BREAKDOWN` | grouped snapshot (breakdown param present) | `groups[].stages` |
 
 Response envelope: `{"code": 0, "message": "ok", "data": {...}, "meta":
-{"cached": bool}}`; errors use the same envelope with HTTP 400/403/404/422.
+{"cached": bool}}`; errors use the same envelope with HTTP 400/403/404/422. MatchStats
+HTTP status failures map to 502 and timeouts map to 504, also using this envelope.
 Every metric in `data.metrics` carries `caliber_code` + `caliber_version`
 (from the `metric_calibers` table, seeded by migration 0001 from
 `app/dash/calibers.py`).
@@ -265,7 +266,8 @@ Every metric in `data.metrics` carries `caliber_code` + `caliber_version`
 | Cockpit frontend (S3-DASH family) | JSON contract above + `docs/openapi-opportunity-funnel.json` | Mount this FastAPI app or import the router; keep the `X-Org-Id`/`X-User-Id` header contract. |
 
 `period` defaults to the latest business month found in the dataset (max
-`posted_at`); unknown `period` format or `breakdown` value → HTTP 400 envelope.
+`posted_at`); invalid `period` (including year 0000 or a month whose exclusive
+end cannot be represented) or `breakdown` value → HTTP 400 envelope.
 
 ## 7. Constraints compliance
 

@@ -126,6 +126,15 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid period or breakdown; unified error envelope"
+          },
+          "502": {
+            "description": "MatchStats HTTP failure; unified error envelope"
+          },
+          "504": {
+            "description": "MatchStats timeout; unified error envelope"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
