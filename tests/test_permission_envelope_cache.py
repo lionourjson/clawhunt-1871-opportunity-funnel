@@ -1,6 +1,10 @@
 """权限依赖 + 统一信封 + 缓存 + 口径库一致性测试。"""
+from concurrent.futures import ThreadPoolExecutor
+import threading
+
 from sqlalchemy import select
 
+import app.dash.cache as cache_module
 from app.dash.calibers import CALIBER_CODES, CALIBER_LIBRARY_VERSION
 from app.models.caliber import MetricCaliber
 from tests.conftest import PERIOD
@@ -88,6 +92,44 @@ def test_cache_key_includes_breakdown(client, seed_demo_site):
     r_staff2 = client.get(URL, headers=_headers(), params={"site_id": "site-east", "period": PERIOD, "breakdown": "staff"})
     assert r_staff2.json()["meta"]["cached"] is True
     assert r_staff2.json()["data"]["metrics"]["DASH_OPP_BREAKDOWN"]["value"]["dimension"] == "staff"
+
+
+def test_ttl_cache_expiry_does_not_delete_concurrent_refresh(monkeypatch):
+    """过期 get 与并发 put 串行化，旧值清理不能删除新缓存。"""
+    cache = cache_module.TTLCache(ttl_seconds=1)
+    key = ("org-demo", "site-east", "2026-10", None)
+    cache._store[key] = (1.0, "old")
+
+    reader_entered = threading.Event()
+    writer_attempted = threading.Event()
+    writer_done = threading.Event()
+    writer_was_done_during_reader = []
+
+    def controlled_monotonic():
+        if threading.current_thread().name.startswith("cache-reader"):
+            reader_entered.set()
+            assert writer_attempted.wait(timeout=2)
+            writer_was_done_during_reader.append(writer_done.is_set())
+        return 2.0
+
+    monkeypatch.setattr(cache_module.time, "monotonic", controlled_monotonic)
+
+    def refresh():
+        writer_attempted.set()
+        cache.put(key, "new")
+        writer_done.set()
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="cache-reader") as pool:
+        reader = pool.submit(cache.get, key)
+        assert reader_entered.wait(timeout=2)
+        # Give the writer its own thread name while it waits for the cache lock.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="cache-writer") as writer_pool:
+            writer = writer_pool.submit(refresh)
+            assert reader.result(timeout=2) is None
+            writer.result(timeout=2)
+
+    assert writer_was_done_during_reader == [False]
+    assert cache.get(key) == "new"
 
 
 def test_metric_calibers_table_matches_registry(test_tx):

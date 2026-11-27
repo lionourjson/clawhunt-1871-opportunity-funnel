@@ -40,8 +40,8 @@ each with implementation, verification and boundary notes.
   `tests/expected_values.md`. Real run (PostgreSQL 16.10):
 
   ```
-  $ .venv/Scripts/pytest.exe -q --tb=short -ra
-  39 passed, 1 warning in 1.35s
+  $ .venv/Scripts/pytest.exe -q --tb=short -ra --strict-markers
+  40 passed, 1 warning in 1.31s
   ```
 
   Key assertions that passed:
@@ -127,7 +127,7 @@ each with implementation, verification and boundary notes.
 | 16 | Cache | `app/dash/cache.py` (in-process TTL, `APP_DASH_CACHE_TTL_SECONDS`, `?refresh=1` bypass) | `test_cache_hit_and_refresh`, `test_cache_key_includes_breakdown` |
 | 17 | Aggregation API code | whole `app/` package | this repository |
 | 18 | Caliber-library calculator registry | `app/dash/registry.py` (startup check: every caliber code has a calculator) | import-time validation; `tests/test_permission_envelope_cache.py::test_metric_calibers_table_matches_registry` |
-| 19 | Fictional dataset and tests | `tests/conftest.py` (16 opportunities + matches + connections), `scripts/seed_demo.py` | 35 tests, all passed |
+| 19 | Fictional dataset and tests | `tests/conftest.py` (16 opportunities + matches + connections), `scripts/seed_demo.py` | 40 tests, all passed |
 | 20 | OpenAPI documentation snippet | `scripts/dump_openapi.py` → `docs/openapi-opportunity-funnel.json` | file present (5,288 bytes, paths `/healthz`, `/api/dash/opportunity-funnel`) |
 
 ---
@@ -172,21 +172,21 @@ Seeded identities: `user-head-east` → org-demo/site-east (club_head),
 
 This delivery was verified in the current environment with Python 3.14.3 and
 PostgreSQL 16.10. The full PostgreSQL-backed suite passed after adding explicit
-HTTP MatchStatsClient request, failure, and timeout coverage:
+HTTP MatchStatsClient request, failure, timeout, and concurrent cache coverage:
 
 ```
-$ .venv/Scripts/python.exe -m pytest -q
-39 passed, 1 warning in 1.35s
+$ .venv/Scripts/pytest.exe -q --tb=short -ra --strict-markers
+40 passed, 1 warning in 1.31s
 ```
 
 The warning is Starlette's deprecation warning for `anyio.abc.BlockingPortal`.
 Test files: `test_acceptance1_funnel.py` (13), `test_acceptance2_mock.py` (8),
 `test_acceptance3_breakdown.py` (9 items), and
-`test_permission_envelope_cache.py` (9) — total 38.
+`test_permission_envelope_cache.py` (10) — total 40.
 
 Alembic was exercised against a dedicated empty PostgreSQL database with this
 sequence: `upgrade head` → `downgrade base` → `upgrade head`. All three
-commands completed successfully. `python -m compileall -q app scripts` also
+commands completed successfully. `python -m compileall -q app tests scripts` also
 completed successfully.
 
 Uvicorn smoke run against a separately seeded fictional dataset:
