@@ -111,6 +111,27 @@ def test_cache_key_includes_breakdown(client, seed_demo_site):
     assert r_staff2.json()["data"]["metrics"]["DASH_OPP_BREAKDOWN"]["value"]["dimension"] == "staff"
 
 
+def test_ttl_cache_enforces_capacity_and_evicts_least_recently_used():
+    cache = cache_module.TTLCache(ttl_seconds=60, max_entries=2)
+    cache.put(("org", "site", "2026-10", None), "first")
+    cache.put(("org", "site", "2026-11", None), "second")
+
+    assert cache.get(("org", "site", "2026-10", None)) == "first"
+    cache.put(("org", "site", "2026-12", None), "third")
+
+    assert len(cache._store) == 2
+    assert cache.get(("org", "site", "2026-10", None)) == "first"
+    assert cache.get(("org", "site", "2026-11", None)) is None
+    assert cache.get(("org", "site", "2026-12", None)) == "third"
+
+
+def test_ttl_cache_rejects_invalid_capacity():
+    import pytest
+
+    with pytest.raises(ValueError, match="max_entries must be positive"):
+        cache_module.TTLCache(ttl_seconds=60, max_entries=0)
+
+
 def test_ttl_cache_expiry_does_not_delete_concurrent_refresh(monkeypatch):
     """过期 get 与并发 put 串行化，旧值清理不能删除新缓存。"""
     cache = cache_module.TTLCache(ttl_seconds=1)

@@ -129,7 +129,7 @@ each with implementation, verification and boundary notes.
 | 13 | Numbers by caliber-library code | `app/dash/calibers.py` + `metric_calibers` table | `test_metric_calibers_table_matches_registry`, every metric carries `caliber_code`/`caliber_version` |
 | 14 | Unified response envelope | `app/main.py::_envelope` + exception handlers | `test_authorized_user_gets_200`, 400/403/422 and MatchStats 502/504 envelope tests |
 | 15 | Permission dependency | `app/main.py::require_site_access` + `user_roles` table | `test_user_without_role_on_site_gets_403_envelope`, `test_user_from_other_org_gets_403`, `test_admin_with_multi_site_roles_can_access_both`, `test_missing_headers_get_422_envelope` |
-| 16 | Cache | `app/dash/cache.py` (in-process TTL, `APP_DASH_CACHE_TTL_SECONDS`, `?refresh=1` bypass) | `test_cache_hit_and_refresh`, `test_cache_key_includes_breakdown` |
+| 16 | Cache | `app/dash/cache.py` (in-process TTL and bounded LRU capacity, `APP_DASH_CACHE_TTL_SECONDS`, `APP_DASH_CACHE_MAX_ENTRIES`, `?refresh=1` bypass) | `test_cache_hit_and_refresh`, `test_cache_key_includes_breakdown`, `test_ttl_cache_enforces_capacity_and_evicts_least_recently_used` |
 | 17 | Aggregation API code | whole `app/` package | this repository |
 | 18 | Caliber-library calculator registry | `app/dash/registry.py` (startup check: every caliber code has a calculator) | import-time validation; `tests/test_permission_envelope_cache.py::test_metric_calibers_table_matches_registry` |
 | 19 | Fictional dataset and tests | `tests/conftest.py` (16 opportunities + matches + connections), `scripts/seed_demo.py` | 40 tests, all passed |
@@ -205,6 +205,19 @@ The warning is Starlette's deprecation warning about using `httpx` with
 `test_acceptance2_mock.py`, `test_acceptance3_breakdown.py`, and
 `test_permission_envelope_cache.py`.
 
+After adding a configurable cache capacity and least-recently-used eviction,
+the full suite was rerun from the repository root:
+
+```
+$ python -m pytest -q
+46 passed, 1 warning in 1.57s
+```
+
+The additional cache tests check eviction at capacity and reject a zero-entry
+limit. The cache defaults to a maximum of 10000 entries; set
+`APP_DASH_CACHE_MAX_ENTRIES` to tune it. Expired entries are removed during
+insertions, and the configured limit still bounds live entries.
+
 Alembic was exercised against a dedicated empty PostgreSQL database with this
 sequence: `upgrade head` → `downgrade base` → `upgrade head`. All three
 commands completed successfully. `python -m compileall -q app tests scripts` also
@@ -262,7 +275,7 @@ Every metric in `data.metrics` carries `caliber_code` + `caliber_version`
 | Dependency | This order uses | Real integration change |
 |---|---|---|
 | S3-MATCH (supply/demand, matching, opportunities) | `MatchStatsClient` protocol; stub client reads the local `polaris_connections` stub table | Set `APP_MATCH_CLIENT=http` and `APP_MATCH_API_BASE_URL` to the S3-MATCH base URL; implement `GET /internal/stats/active-connections` returning `{"active_connections": int}`. Also replace the local `opportunities`/`opportunity_stage_events`/`match_records` tables with S3-MATCH-owned data (read-only) — the SQL in `app/dash/metrics.py` stays unchanged if the table/column names are kept. |
-| Redis (unified tech agreement) | Not used in this order; cache is an in-process TTL map (`app/dash/cache.py`) with the same key semantics | Swap `TTLCache.get/put` for Redis GET/SET; the service layer does not change. |
+| Redis (unified tech agreement) | Not used in this order; cache is an in-process TTL map (`app/dash/cache.py`) with the same key semantics, bounded by `APP_DASH_CACHE_MAX_ENTRIES` (default 10000) and evicted by least-recently-used order | Swap `TTLCache.get/put` for Redis GET/SET; the service layer does not change. |
 | Cockpit frontend (S3-DASH family) | JSON contract above + `docs/openapi-opportunity-funnel.json` | Mount this FastAPI app or import the router; keep the `X-Org-Id`/`X-User-Id` header contract. |
 
 `period` defaults to the latest business month found in the dataset (max
