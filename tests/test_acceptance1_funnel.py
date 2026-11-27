@@ -2,8 +2,13 @@
 
 手工计算表：tests/expected_values.md。
 """
-import pytest
+import uuid
+from datetime import datetime, timezone
 
+import pytest
+from sqlalchemy.exc import IntegrityError
+
+from app.models.opportunity import OpportunityStageEvent
 from tests.conftest import PERIOD
 
 FUNNEL = "DASH_OPP_FUNNEL_STAGES"
@@ -159,3 +164,18 @@ def test_empty_period_returns_zero_stage_counts(client, seed_demo_site):
     rates = metrics[CONV]["value"]["conversion_rates"]
     assert all(r["rate"] is None for r in rates)
     assert metrics[LOST]["value"]["lost_total"] == 0
+
+
+def test_stage_event_rejects_missing_opportunity(test_tx):
+    """阶段事件引用不存在的商机时由数据库外键拒绝。"""
+    event = OpportunityStageEvent(
+        org_id="org-demo",
+        site_id="site-east",
+        opportunity_id=uuid.uuid4(),
+        stage="posted",
+        entered_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+    )
+    with pytest.raises(IntegrityError):
+        with test_tx.begin_nested():
+            test_tx.add(event)
+            test_tx.flush()

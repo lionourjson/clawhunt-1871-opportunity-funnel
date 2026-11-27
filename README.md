@@ -40,8 +40,8 @@ each with implementation, verification and boundary notes.
   `tests/expected_values.md`. Real run (PostgreSQL 16.10):
 
   ```
-  $ .venv/Scripts/python.exe -m pytest -q
-  35 passed, 1 warning in 1.75s
+  $ .venv/Scripts/pytest.exe -q --tb=short -ra
+  39 passed, 1 warning in 1.35s
   ```
 
   Key assertions that passed:
@@ -170,44 +170,40 @@ Seeded identities: `user-head-east` → org-demo/site-east (club_head),
 
 ## 4. Verification records
 
-The pre-existing package recorded the following successful run on Windows 11,
-Python 3.14.3 and PostgreSQL 16.10 (2026-11-19). It was not reproduced in the
-current environment because no local PostgreSQL service is available. Current
-execution of `.venv/Scripts/python.exe -m pytest -q` ended with `1 passed, 34
-errors in 153.17s`; the database connection to `127.0.0.1:5432` timed out.
+This delivery was verified in the current environment with Python 3.14.3 and
+PostgreSQL 16.10. The full PostgreSQL-backed suite passed after adding explicit
+HTTP MatchStatsClient request, failure, and timeout coverage:
 
 ```
-$ .venv/Scripts/python.exe -m alembic downgrade base
-INFO  [alembic.runtime.migration] Running downgrade 0001 -> , 初始迁移：商机漏斗驾驶舱聚合接口数据表 + 口径库种子数据。
-
-$ .venv/Scripts/python.exe -m alembic upgrade head
-INFO  [alembic.runtime.migration] Running upgrade  -> 0001, 初始迁移：商机漏斗驾驶舱聚合接口数据表 + 口径库种子数据。
-
 $ .venv/Scripts/python.exe -m pytest -q
-35 passed, 1 warning in 1.75s
+39 passed, 1 warning in 1.35s
 ```
 
-Test files (real collected counts): `test_acceptance1_funnel.py` (12),
-`test_acceptance2_mock.py` (5), `test_acceptance3_breakdown.py` (9 items =
-7 functions, breakdown parametrized ×3), `test_permission_envelope_cache.py`
-(9) — total 35.
+The warning is Starlette's deprecation warning for `anyio.abc.BlockingPortal`.
+Test files: `test_acceptance1_funnel.py` (13), `test_acceptance2_mock.py` (8),
+`test_acceptance3_breakdown.py` (9 items), and
+`test_permission_envelope_cache.py` (9) — total 38.
 
-Uvicorn smoke run (port 8307, seeded dataset):
+Alembic was exercised against a dedicated empty PostgreSQL database with this
+sequence: `upgrade head` → `downgrade base` → `upgrade head`. All three
+commands completed successfully. `python -m compileall -q app scripts` also
+completed successfully.
+
+Uvicorn smoke run against a separately seeded fictional dataset:
 
 ```
 GET /healthz                                  -> {"ok":true}
-GET /api/dash/opportunity-funnel?...period=2026-10
-  code=0, cached=false
+GET /api/dash/opportunity-funnel?...period=2026-10 -> code=0, cached=false
   stages: posted 2, reviewing 2, staff_followup 1, offline_docking 2, closed_won 4
-  closed_won_count=4, effective_connections_count=3 (separate fields)
   conversion: 0.8182 / 0.7778 / 1.0 / 0.4286
-  acceptance: {accepted 5, rejected 3, responded 8, rate 0.625}
-  median response: 86,400 s (n=9); lost reasons: budget 1, no_match 1, price 1
-second identical call                         -> meta {"cached": true}
-?breakdown=staff                              -> groups staff-1/2/3/unassigned, sums = totals
-user-head-west on site-east                   -> 403 envelope
-?breakdown=company                            -> 400 envelope "breakdown must be one of ..."
+  closed_won_count=4, effective_connections_count=3 (separate fields)
+second identical request                     -> meta {"cached": true}
+?breakdown=staff                              -> groups staff-1/2/3/unassigned; per-stage sums match totals
 ```
+
+The HTTP MatchStatsClient contract is verified with mocked responses, including
+successful count passthrough, non-success status propagation, and timeout
+propagation. No live S3-MATCH service was available or contacted.
 
 Dependencies pinned in `requirements.txt`: fastapi 0.118.0, uvicorn[standard]
 0.37.0, sqlalchemy 2.0.44, alembic 1.16.5, psycopg[binary] 3.2.10,

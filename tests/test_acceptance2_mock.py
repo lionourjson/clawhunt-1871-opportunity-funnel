@@ -83,3 +83,67 @@ def test_client_from_env_selection(monkeypatch):
     monkeypatch.setenv("APP_MATCH_CLIENT", "nonsense")
     with pytest.raises(ValueError):
         client_from_env()
+
+
+def test_http_match_stats_client_passes_query_and_returns_count(monkeypatch):
+    """HTTP 对接契约：请求参数和计数值原样按接口约定传递。"""
+    from datetime import datetime, timezone
+
+    import httpx
+
+    from app.match_client import HttpMatchStatsClient
+
+    seen = {}
+
+    def fake_get(url, *, params, timeout):
+        seen.update(url=url, params=params, timeout=timeout)
+        return httpx.Response(
+            200, json={"active_connections": 42}, request=httpx.Request("GET", url)
+        )
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    as_of = datetime(2026, 10, 31, 23, 59, 59, tzinfo=timezone.utc)
+    client = HttpMatchStatsClient("http://match-stub", timeout_seconds=2.5)
+
+    assert client.count_active_connections(None, "org-demo", "site-east", as_of) == 42
+    assert seen == {
+        "url": "http://match-stub/internal/stats/active-connections",
+        "params": {
+            "org_id": "org-demo",
+            "site_id": "site-east",
+            "as_of": as_of.isoformat(),
+        },
+        "timeout": 2.5,
+    }
+
+
+def test_http_match_stats_client_propagates_http_failure(monkeypatch):
+    """S3-MATCH 非成功 HTTP 状态不被吞掉。"""
+    import httpx
+
+    from app.match_client import HttpMatchStatsClient
+
+    def failed_get(url, **kwargs):
+        return httpx.Response(503, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", failed_get)
+    with pytest.raises(httpx.HTTPStatusError):
+        HttpMatchStatsClient("http://match-stub").count_active_connections(
+            None, "org-demo", "site-east", PERIOD_END
+        )
+
+
+def test_http_match_stats_client_propagates_timeout(monkeypatch):
+    """依赖超时会传回调用方，避免伪造计数。"""
+    import httpx
+
+    from app.match_client import HttpMatchStatsClient
+
+    def timeout_get(url, **kwargs):
+        raise httpx.TimeoutException("mock timeout")
+
+    monkeypatch.setattr(httpx, "get", timeout_get)
+    with pytest.raises(httpx.TimeoutException):
+        HttpMatchStatsClient("http://match-stub").count_active_connections(
+            None, "org-demo", "site-east", PERIOD_END
+        )

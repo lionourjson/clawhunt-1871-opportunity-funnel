@@ -9,7 +9,7 @@ def _get(name: str, default: str = "") -> str:
 APP_ENV = _get("APP_ENV", "dev")
 
 # 业务库连接串，例如：
-# postgresql+psycopg://app_user:app_pass@127.0.0.1:5432/opportunity_funnel
+# 默认本机开发连接串可见 .env.example；生产连接串仅由环境变量提供。
 DATABASE_URL = _get("APP_DATABASE_URL", "postgresql+psycopg://postgres@127.0.0.1:5432/opportunity_funnel")
 
 # 测试库管理连接串（pytest 的 conftest 用它建库/删库），只在测试环境用
