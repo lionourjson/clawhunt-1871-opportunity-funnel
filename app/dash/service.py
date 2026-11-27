@@ -29,11 +29,14 @@ class InvalidBreakdown(ValueError):
 
 def period_bounds(period: str) -> tuple[datetime, datetime]:
     year, month = int(period[:4]), int(period[5:7])
-    start = datetime(year, month, 1, 0, 0, 0, tzinfo=timezone.utc)
-    if month == 12:
-        end_exclusive = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-    else:
-        end_exclusive = datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    try:
+        start = datetime(year, month, 1, 0, 0, 0, tzinfo=timezone.utc)
+        if month == 12:
+            end_exclusive = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+        else:
+            end_exclusive = datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    except ValueError as exc:
+        raise InvalidPeriod(f"period is outside the supported datetime range: {period!r}") from exc
     return start, end_exclusive
 
 
@@ -42,6 +45,12 @@ def parse_period(period: str | None, db: Session, org_id: str, site_id: str) -> 
     if period is not None:
         if not _PERIOD_RE.match(period):
             raise InvalidPeriod(f"period must be YYYY-MM, got {period!r}")
+        year = int(period[:4])
+        if not 1 <= year <= 9999:
+            raise InvalidPeriod(f"period year must be between 0001 and 9999, got {year:04d}")
+        # Validate representability of the full half-open month interval too;
+        # e.g. 9999-12 cannot represent its exclusive end in datetime.
+        period_bounds(period)
         return period
     latest = db.scalar(
         select(func.max(Opportunity.posted_at)).where(

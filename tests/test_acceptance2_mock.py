@@ -147,3 +147,37 @@ def test_http_match_stats_client_propagates_timeout(monkeypatch):
         HttpMatchStatsClient("http://match-stub").count_active_connections(
             None, "org-demo", "site-east", PERIOD_END
         )
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_status"),
+    [("http", 502), ("timeout", 504)],
+)
+def test_match_dependency_failures_return_error_envelope(
+    client, seed_demo_site, failure, expected_status
+):
+    """聚合 API 将 MatchStatsClient 依赖错误转换为统一错误信封。"""
+    import httpx
+
+    from app.main import app, get_match_client
+
+    class FailingMatchClient:
+        def count_active_connections(self, *args):
+            if failure == "http":
+                request = httpx.Request("GET", "http://match-stub")
+                response = httpx.Response(503, request=request)
+                raise httpx.HTTPStatusError("upstream unavailable", request=request, response=response)
+            raise httpx.ReadTimeout("mock timeout")
+
+    app.dependency_overrides[get_match_client] = lambda: FailingMatchClient()
+    response = client.get(
+        "/api/dash/opportunity-funnel",
+        headers={"X-Org-Id": "org-demo", "X-User-Id": "user-head-east"},
+        params={"site_id": "site-east", "period": PERIOD},
+    )
+
+    assert response.status_code == expected_status
+    body = response.json()
+    assert body["code"] == expected_status
+    assert isinstance(body["message"], str) and body["message"]
+    assert body["data"] is None

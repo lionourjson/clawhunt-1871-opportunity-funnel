@@ -10,6 +10,7 @@ GET /api/dash/opportunity-funnel?site_id=&period=&breakdown=staff|demand_type|or
 - 缓存：进程内 TTL 缓存，默认 600 秒（APP_DASH_CACHE_TTL_SECONDS 可配，0 禁用），
   ?refresh=1 绕过缓存重算。
 """
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -42,6 +43,16 @@ async def http_exception_envelope(request: Request, exc: HTTPException) -> JSONR
 @app.exception_handler(RequestValidationError)
 async def validation_exception_envelope(request: Request, exc: RequestValidationError) -> JSONResponse:
     return JSONResponse(status_code=422, content=_envelope(422, "validation error: " + str(exc.errors()[:3])))
+
+
+@app.exception_handler(httpx.TimeoutException)
+async def upstream_timeout_envelope(request: Request, exc: httpx.TimeoutException) -> JSONResponse:
+    return JSONResponse(status_code=504, content=_envelope(504, "S3-MATCH statistics request timed out"))
+
+
+@app.exception_handler(httpx.HTTPStatusError)
+async def upstream_http_error_envelope(request: Request, exc: httpx.HTTPStatusError) -> JSONResponse:
+    return JSONResponse(status_code=502, content=_envelope(502, "S3-MATCH statistics service returned an error"))
 
 
 @app.exception_handler(InvalidPeriod)

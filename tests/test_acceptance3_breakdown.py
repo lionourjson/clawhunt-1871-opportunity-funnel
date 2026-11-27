@@ -92,7 +92,7 @@ def test_invalid_breakdown_returns_400_envelope(client, seed_demo_site):
 
 def test_invalid_period_returns_400_envelope(client, seed_demo_site):
     headers = {"X-Org-Id": "org-demo", "X-User-Id": "user-head-east"}
-    for bad in ("2026-13", "202610", "abc"):
+    for bad in ("2026-13", "202610", "abc", "0000-01", "9999-12"):
         resp = client.get(
             "/api/dash/opportunity-funnel",
             headers=headers,
